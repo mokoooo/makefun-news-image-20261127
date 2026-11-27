@@ -19,8 +19,9 @@ Copying a committed asset is deterministic by construction: run it
 twice and the two outputs are byte-identical.
 
 Before anything is written, the asset is validated: it must carry
-the PNG signature and stay within the competition's size cap, or the
-program fails without touching the output directory. The copy itself
+the PNG signature and stay within the competition's size and
+dimension caps, or the program fails without touching the output
+directory. The copy itself
 is atomic -- the bytes land in a temporary file inside the output
 directory and are renamed into place -- so a partial output can never
 be graded.
@@ -30,6 +31,7 @@ Standard library only; no network. Python 3.13 in the sandbox.
 """
 
 import os
+import struct
 import sys
 from pathlib import Path
 
@@ -39,6 +41,8 @@ OUTPUT_ENV_VAR = "MAKEFUN_OUTPUT_DIR"
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_ASSET_BYTES = 1_048_576  # competition cap: 1 MiB
+MAX_ASSET_WIDTH = 1024  # competition cap: 1024 pixels
+MAX_ASSET_HEIGHT = 1024  # competition cap: 1024 pixels
 
 
 def validate_asset(data: bytes) -> str | None:
@@ -53,11 +57,27 @@ def validate_asset(data: bytes) -> str | None:
     if not data.startswith(PNG_SIGNATURE):
         return "asset does not start with the PNG signature"
 
+    # The IHDR chunk follows the 8-byte signature: 4-byte length,
+    # 4-byte type ("IHDR"), then width and height as big-endian uint32
+    # at bytes 16-20 and 20-24. Reject anything over the competition's
+    # 1024x1024 pixel cap.
+
+    if len(data) < 24 or data[12:16] != b"IHDR":
+        return "asset has no PNG IHDR chunk"
+
+    width, height = struct.unpack(">II", data[16:24])
+
+    if width > MAX_ASSET_WIDTH or height > MAX_ASSET_HEIGHT:
+        return (
+            f"asset is {width}x{height} pixels, over the "
+            f"{MAX_ASSET_WIDTH}x{MAX_ASSET_HEIGHT} competition cap"
+        )
+
     return None
 
 
 def asset_path() -> Path:
-    """The committed image, sitting next to this file in /bot."""
+    """The committed image, sitting next to this file in the repository root."""
     return Path(__file__).resolve().parent / ASSET_NAME
 
 
